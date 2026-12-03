@@ -695,6 +695,31 @@
               return;
           }
         }
+        // Convert a date string to a decimal year (e.g. "2020-07-02" -> 2020.5), using the same
+        // convention as lubridate::decimal_date(). Returns NaN if the text does not match the
+        // format or is not a real calendar date (e.g. 2021-02-30).
+        function parseDateToDecimal(raw, format) {
+            const text = String(raw ?? "").trim();
+            if (format === "Decimal") return parseFloat(text);
+
+            let match, year, month, day;
+            if (format === "YYYY-MM-DD" && (match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text))) {
+                [, year, month, day] = match.map(Number);
+            } else if (format === "DD-MM-YYYY" && (match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(text))) {
+                [, day, month, year] = match.map(Number);
+            } else {
+                return NaN;
+            }
+            const time = Date.UTC(year, month - 1, day);
+            const date = new Date(time);
+            // Date.UTC silently rolls invalid dates over (2021-02-30 -> 2021-03-02): reject them
+            if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+                return NaN;
+            }
+            const startOfYear = Date.UTC(year, 0, 1);
+            const startOfNextYear = Date.UTC(year + 1, 0, 1);
+            return year + (time - startOfYear) / (startOfNextYear - startOfYear);
+        }
         function preprocess_metadata_from_csv(CSVDelimiter, groupcolumn, datecolumn, dateFormatCSV) {
           // Read metadata, if any
           let groupLabels = [];
@@ -716,30 +741,7 @@
                         const tip = row[0];
                         const dateRaw = row[dateLoc] ?? "";
                         const group = row[groupLoc] ?? "Unknown";
-                        let dateVal;
-                        if (dateFormat === "Decimal") {
-                            dateVal = parseFloat(dateRaw);
-                        } else {
-                            let dateVal = NaN;
-                            let date;
-                            if (dateFormat === "DD-MM-YYYY") {
-                            const parts = dateString.split("-");
-                              if (parts.length === 3) {
-                                 const [day, month, year] = parts.map(p => parseInt(p, 10));
-                                 date = new Date(Date.UTC(year, month - 1, day));
-                              }
-                            } else if (dateFormat === "YYYY-MM-DD") {
-                              // Safe parse with built-in parser
-                              date = new Date(dateString);  // Assumes YYYY-MM-DD or ISO
-                            }
-                            if (date instanceof Date && !isNaN(date)) {
-                              const year = date.getUTCFullYear();
-                              const startOfYear = new Date(Date.UTC(year, 0, 1));
-                              const endOfYear = new Date(Date.UTC(year + 1, 0, 1));
-                              const fraction = (date - startOfYear) / (endOfYear - startOfYear);
-                              dateVal = year + fraction;
-                            }
-                        }
+                        const dateVal = parseDateToDecimal(dateRaw, dateFormat);
                         return [tip, { group, date: dateVal }];
                     })
                 )
